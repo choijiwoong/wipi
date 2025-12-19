@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Chat MVP</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
+</head>
+<body style="margin:0; background:#1a1a1a;">
+<div id="root"></div>
+
+<script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // 로컬 DB 설정
+    const db = new Dexie('ChatHistory');
+    db.version(1).stores({ messages: '++id, sender, text, timestamp' });
+
+    // ★ 본인의 Supabase 정보로 꼭 교체하세요! ★
+    const SUPABASE_URL = 'https://wmqmxltpjszboejkngmn.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_-4wGkRE_bJRtpWmWpC-smw_RM28_YyQ';
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    function App() {
+        const [messages, setMessages] = useState([]);
+        const [input, setInput] = useState('');
+        const [myId] = useState(() => {
+            const saved = localStorage.getItem('chat_user_id');
+            if (saved) return saved;
+            const newId = 'User_' + Math.floor(Math.random() * 1000);
+            localStorage.setItem('chat_user_id', newId);
+            return newId;
+        });
+        const channel = supabaseClient.channel('room_1');
+
+        // useEffect 안에서 채널을 초기화하도록 수정하세요.
+        useEffect(() => {
+            // 로컬 DB에서 이전 메시지 로드
+            db.messages.toArray().then(setMessages);
+
+            // 채널 설정 (메시지 수신 설정)
+            const currentChannel = supabaseClient.channel('room_1', {
+                config: {
+                    broadcast: { self: true }, // 내가 보낸 것도 나한테 오게 하면 중복 처리가 필요하므로 false 권장 (현재 코드는 직접 저장하므로 false가 낫습니다)
+                },
+            });
+
+            currentChannel
+                .on('broadcast', { event: 'message' }, ({ payload }) => {
+                    // 보낸 사람이 내가 아닐 때만 저장 (내가 보낸 건 sendMessage에서 이미 저장함)
+                    if (payload.sender !== myId) {
+                        saveMessage(payload);
+                    }
+                })
+                .subscribe((status) => {
+                    if (status === 'SUBSCRIBED') {
+                        console.log('채팅방에 연결되었습니다!');
+                    }
+                });
+
+            return () => {
+                supabaseClient.removeChannel(currentChannel);
+            };
+        }, [myId]); // myId가 바뀔 때 재연결
+
+        const saveMessage = async (msg) => {
+            await db.messages.add(msg);
+            setMessages((prev) => [...prev, msg]);
+        };
+
+        const sendMessage = async () => {
+            if (!input) return;
+            const msgData = { sender: myId, text: input, timestamp: Date.now() };
+
+            await channel.send({
+                type: 'broadcast',
+                event: 'message',
+                payload: msgData,
+            });
+
+            saveMessage(msgData);
+            setInput('');
+        };
+
+        return (
+            <div style={{ padding: '20px', color: 'white', height: '100vh', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+                <h3>🔒 Privacy Chat ({myId})</h3>
+                <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #333', padding: '10px', marginBottom: '10px' }}>
+                    {messages.map((m, i) => (
+                        <div key={i} style={{ textAlign: m.sender === myId ? 'right' : 'left', margin: '10px 0' }}>
+                            <small style={{display:'block', marginBottom:'4px', opacity:0.6}}>{m.sender}</small>
+                            <div style={{
+                                display: 'inline-block',
+                                background: m.sender === myId ? '#007bff' : '#444',
+                                padding: '10px',
+                                borderRadius: '10px',
+                                maxWidth: '80%'
+                            }}>
+                                {m.text}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+                <div style={{ display: 'flex', gap: '5px' }}>
+                    <input
+                        value={input}
+                        onChange={(e) => setInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
+                        style={{ flex: 1, padding: '12px', borderRadius: '20px', border: 'none', outline: 'none' }}
+                        placeholder="메시지 입력..."
+                    />
+                    <button onClick={sendMessage} style={{ padding: '0 20px', borderRadius: '20px', background: '#fdd835', border: 'none', fontWeight: 'bold', cursor: 'pointer' }}>전송</button>
+                </div>
+            </div>
+        );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+</script>
+</body>
+</html>
